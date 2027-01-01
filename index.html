@@ -99,7 +99,7 @@ function home(){
  let top='<h1>'+seasonName()+' · '+data[season][1]+'</h1><div class="box">'+bar(season)+'<small>'+refs[season].map(t=>t.name).join(' · ')+'</small></div>';
  render('home',top+(!local?'<small role="alert">Palette not saved. Session only.</small>':'')+'<p>Center a solid color. Keep people out of view.</p><small>Use the same light for both colors. No photos saved.</small><div class="push"></div>'+btn('start','Start camera','primary')+pair(btn('manual','Temporary swatch'),btn('image','Open image'))+pair(btn('change','Change season'),btn('access','Camera access')),'start')
 }
-function access(){render('access',title('Camera access','Camera permissions')+'<div class="help"><p><b>Browser</b> Open the secure page directly. Select Start camera and allow video. If blocked, check site permissions.</p><p><b>Glasses · v131+</b> URL and QR shortcuts need a linked, verified developer account and Developer Mode on your own glasses.</p><p><b>Camera unavailable</b> Use a temporary swatch or open an image.</p></div><div class="push"></div>'+btn('dismiss','Done','primary'))}
+function access(){render('access',title('Camera access','Camera permissions')+'<div class="help"><p><b>Browser</b> Open the secure page directly. Select Start camera and allow video. If blocked, check site permissions.</p><p><b>Glasses · v131+</b> For a URL or QR shortcut, link your verified developer account and enable Developer Mode in the Meta AI app.</p><p><b>Camera unavailable</b> Use a temporary swatch or open an image.</p></div><div class="push"></div>'+btn('dismiss','Done','primary'))}
 function forget(){render('forget',title('Privacy','Delete saved palette')+'<p>This removes your saved palette and clears both colors.</p><div class="push"></div>'+btn('backSeason','Keep season')+btn('delete','Delete season','caution'))}
 function end(){discard();prior=current=null;render('ended',title('Camera off','Session ended')+'<p>Samples cleared.</p><p>'+(season>=0&&local?seasonName()+' is saved in this browser.':'No palette saved.')+'</p><div class="push"></div>'+btn('home','Start again','primary')+(season>=0?btn('forget','Delete season'):''))}
 function fail(reason){render('fail',title('Camera off','Camera unavailable')+'<p>'+reason+'</p>'+(prior?'<p>First color kept.</p>':'')+'<div class="push"></div>'+btn('manual','Temporary swatch','primary')+pair(btn('image','Open image'),btn('access','Camera access'))+btn('start','Try camera again'));fx('hold')}
@@ -171,13 +171,13 @@ function accept(h,src){
  if(r){
   const one=c.win===1,win=one?r:x;
   let conclusion=uncertain?(c.raw?'The result may change':'Too close to call'):(one?'First':'Second')+' is closer to '+seasonName();
-  let reason=uncertain?(c.raw?'The two colors are too close for a reliable choice.':'Both are similarly close to your palette.'):win.d>.115?'Both are outside your palette. Try '+win.match+' instead.':'The '+(one?'first':'second')+' color is nearer your '+win.match+' shade.';
+  let reason=uncertain?(c.raw?'Small color shifts can change which is closer.':'Both are similarly close to your palette.'):win.d>.115?'Both are outside your palette. Try '+win.match+' instead.':'The '+(one?'first':'second')+' color is nearer your '+win.match+' shade.';
   if(!uncertain&&win.d<=.115&&win.label===win.match)reason='Closest shade · '+win.match+'.';
   const card=(a,index)=>'<div class="sample '+(index===c.win?'winner':'')+'"><i style="background:'+a.h+'"></i><b>'+(index===1?'First':'Second')+' · '+a.label+'</b><small>'+a.src+'</small></div>';
   body=heading(seasonName()+'  /  Two colors',conclusion)+'<p class="reason">'+reason+'</p><div class="chart">'+card(r,1)+card(x,2)+'</div>'+(uncertain?'<p class="focusHint">Rescan both in the same light.</p>':'');
  }else{
   const label=x.d<=.055?'Close to '+seasonName():x.d<=.115?'Near your palette':'Outside your palette';
-  body=heading(seasonName()+'  /  '+x.src,label)+'<div class="sample"><i style="background:'+h+'"></i><div><b>'+x.label+'</b><small>Nearest shade · '+x.match+'</small></div></div><div class="resultline"><i class="smallchip" style="background:'+x.target+'"></i><b>'+(x.d<=.055?'Palette · '+x.match:'Try '+x.match+' instead')+'</b></div>';
+  body=heading(seasonName()+'  /  '+x.src,label)+'<div class="sample"><i style="background:'+h+'"></i><div><b>'+x.label+'</b></div></div><div class="resultline"><i class="smallchip" style="background:'+x.target+'"></i><b>'+(x.d<=.055?'Nearest shade · '+x.match:'Try '+x.match+' instead')+'</b></div>';
  }
  render('result',body+'<div class="push"></div>'+btn(uncertain?'reset':'again',uncertain?'Retry both colors':'Compare another','primary')+pair(btn('details','Details'),btn('end','Finish')));fx(uncertain?'hold':'success')
 }
