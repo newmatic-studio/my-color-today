@@ -9,6 +9,13 @@ button{display:flex;align-items:center;justify-content:center;gap:9px;min-height
 .frame{flex:none;position:relative;width:300px;height:300px;overflow:hidden;border-radius:12px;background:black}.frame video{object-fit:cover;width:100%;height:100%}.frame:after{position:absolute;content:"";left:34%;top:34%;width:32%;height:32%;box-sizing:border-box;border:3px solid white;box-shadow:0 0 0 2px #000b0,0 0 0 180px #0b182740}.capture{display:flex;gap:20px;align-items:center}.capture p{margin:14px 0}.live{color:var(--mint);font:bold 18px Arial}.help{display:flex;flex-direction:column;gap:12px}.help b{color:var(--mint)}
 section{gap:10px}section[data-page=home]{gap:8px}section[data-page=home] .box{padding:10px 14px;gap:5px}section[data-page=home] .box .swatches span{height:33px}section[data-page=home] button:not(.primary){min-height:44px;padding:8px 10px}section[data-page=choose]:has([data-op=forget]) .season{min-height:58px;padding:5px 14px}section[data-page=choose]:has([data-op=forget]){gap:8px}section[data-page=access] .help{gap:9px}section[data-page=access] p{font-size:19px}section[data-page=access]{gap:7px}section[data-page=manual] .grid button{min-height:48px;padding:6px 12px}footer{pointer-events:none}.chart .sample{gap:5px}.chart .sample small{margin-top:2px}
 main{background:#000}button:not(.primary){background:#172538;color:#fff}button:focus{outline-color:#fff;outline-width:3px}button.primary{background:#ffd2b8;color:#000}header button{border:1px solid #6b819b}.tag{color:#ffd1bb}.box,.sample{background:#101924}.chart .sample{gap:10px;padding:14px}.chart .sample i{height:64px}.chart .sample b{font-size:21px}.winner{box-shadow:inset 0 0 0 3px var(--mint)}.reason{color:#fff;font-size:22px;line-height:1.23}.answer{font-size:36px;line-height:1.12}.focusHint{color:#d6e5f7;font-size:18px}.resultline{display:flex;gap:12px;align-items:center;font-size:22px}.mono{font-variant-numeric:tabular-nums;color:#f0f3ff}.smallchip{display:inline-block;flex:none;width:42px;height:42px;border:1px solid #bbc8d4;border-radius:8px}section[data-page=result]{gap:12px}section[data-page=details]{gap:13px}section[data-page=details] .box{padding:14px;gap:6px}section[data-page=home] .box{background:#000;padding:4px 0 10px}section[data-page=home] .swatches span{height:44px}section[data-page=home] .sample{padding:11px 13px}section[data-page=home] .sample i{height:62px}section[data-page=home] .pair button{font-size:19px}section[data-page=manual] .grid{gap:13px}section[data-page=manual] .grid button{min-height:57px}section[data-page=choose] button.season{background:#121c28}section[data-page=choose] .swatches span{height:39px}section[data-page=choose] .season b{font-size:23px}section[data-page=choose]:has([data-op=forget]) .season{padding:4px 14px}section[data-page=live] .frame{background:#000}
+section[data-page=picker]{gap:13px}
+#fileSlot{display:flex;position:relative;min-height:56px;align-items:center;justify-content:center;background:#ffd2b8;color:#191d25;border-radius:13px;font:bold 22px Arial}
+#fileSlot:focus-within{outline:3px solid #f9e9a7;outline-offset:3px}
+#fileSlot input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:18px}
+#fileSlot input::file-selector-button{cursor:pointer}
+#pickNote{min-height:72px}
+#body.dropReady #fileSlot{background:#8de7ce}
 </style></head><body>
 <main aria-label="My Color Today"><header><div class="brand"><i></i>MY COLOR TODAY</div><button id="sound" data-op="sound">Sound on</button><button id="end" data-op="end">End</button></header><section id="body" aria-live="polite"></section><footer><span>Arrows · Move</span><span>Enter · Select</span><span>Back · Esc</span><span id="status"></span></footer></main>
 <input id="file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
@@ -33,19 +40,41 @@ const dist=(a,b)=>Math.hypot(...a.map((x,i)=>x-b[i]));
 function nearest(h,targets){let x=lab(rgb(h));return targets.map(t=>({...t,d:dist(x,t.lab)})).sort((a,b)=>a.d-b.d)[0]}
 let season=-1,local=true,state='',prior=null,current=null,channel='',stream=null,epoch=0,sound=true,player=null,deadline,lastOp='',activeHistory=false;
 try{let p=localStorage.getItem(key);season=data.findIndex(x=>x[0]===p)}catch{local=false}
-// Only a finished result, an error or a retry warrants audio.
+// Audio belongs to one action. A cancelled request must never start a later cue.
+let cueId=0,cueTimer,appActive=true;
 function silence(){
+ ++cueId;clearTimeout(cueTimer);
  const last=player;player=null;
- if(last){last.onended=last.onerror=null;last.pause()}
+ if(!last)return;
+ last.onended=last.onerror=last.onplaying=null;
+ try{last.pause();last.removeAttribute('src');last.load()}catch{}
 }
-function fx(name){
+function playCue(name,fallback){
  silence();
- if(!sound||!clips[name]||document.hidden)return;
- const clip=new Audio(clips[name]);
- player=clip;clip.volume=.45;
- const clear=()=>{if(player===clip)player=null};
- clip.onended=clip.onerror=clear;
- clip.play().catch(clear)
+ if(!sound||document.hidden||!appActive)return;
+ const token=cueId;
+ const failCue=()=>{
+   if(token!==cueId)return;
+   if(fallback)fx(fallback);else silence()
+ };
+ try{
+   const clip=fallback?new Audio('./voice/'+name+'.mp3'):new Audio(clips[name]);
+   player=clip;clip.volume=fallback ? .55 : .45;
+   clip.onended=()=>{if(token===cueId)silence()};
+   clip.onerror=failCue;
+   clip.onplaying=()=>{if(token===cueId)clearTimeout(cueTimer)};
+   if(fallback)cueTimer=setTimeout(failCue,3500);
+   const started=clip.play();
+   if(started)started.then(()=>{if(token===cueId)clearTimeout(cueTimer)},failCue)
+ }catch{failCue()}
+}
+function fx(name){playCue(name,null)}
+function voice(name){fx(name==='saveError'?'saveError':name==='first'||name==='second'||name==='firstFar'||name==='secondFar'?'success':'hold')}
+function comparisonCue(c,first,second){
+ if(!c.raw)return 'tie';
+ if(!c.win)return 'retry';
+ const one=c.win===1;
+ return (one?'first':'second')+((one?first:second).d>.115?'Far':'')
 }
 function size(){document.documentElement.style.setProperty('--fit',Math.min(1,innerWidth/600,innerHeight/600))}
 size();addEventListener('resize',size);
@@ -56,10 +85,23 @@ function release(){epoch++;clearTimeout(deadline);let t=stream;stream=null;let v
 let seq=0,navRoot=0,route=0,restore=false,pendingBack=false;
 const stack=new Map(),boot=Date.now().toString(36)+Math.random().toString(36).slice(2);
 function discard(){stack.clear();route=navRoot=0;pendingBack=false}
-function focusOp(op){let target=op&&[...document.querySelectorAll('main button')].find(b=>b.dataset.op===op&&!b.disabled&&b.offsetWidth);(target||ui.querySelector('button:not(:disabled)'))?.focus({preventScroll:true})}
+function focusOp(op){if(op==='nativeFile'&&state==='picker'){$('file').focus({preventScroll:true});return}let target=op&&[...document.querySelectorAll('main button')].find(b=>b.dataset.op===op&&!b.disabled&&b.offsetWidth);(target||ui.querySelector('button:not(:disabled)'))?.focus({preventScroll:true})}
 function render(name,html,focus){
- const previous=state,rep=!route||previous==='waiting'||previous==='image'||(previous==='live'&&name==='fail')||(previous==='manual'&&name==='manual');
- release();state=name;ui.dataset.page=name;ui.innerHTML=html;$('end').style.display=name==='ended'?'none':'';
+ silence();
+ const previous=state,rep=!route||previous==='waiting'||previous==='image'||(previous==='picker'&&name==='image')||(previous==='live'&&name==='fail')||(previous==='manual'&&name==='manual');
+ release();
+ // Detach a previous native input. A late file dialog must never populate another screen.
+ if(state==='picker'){
+   const stale=$('file'),fresh=stale.cloneNode(false);
+   stale.remove();fresh.hidden=true;fresh.removeAttribute('data-op');document.body.append(fresh);
+ }
+ state=name;ui.classList.remove('dropReady');ui.dataset.page=name;ui.innerHTML=html;
+ if(name==='picker'){
+   const input=$('file');input.hidden=false;input.dataset.op='nativeFile';
+   input.setAttribute('aria-label','Choose file');input.setAttribute('aria-describedby','pickNote');
+   $('fileSlot').append(input)
+ }
+ $('end').style.display=name==='ended'?'none':'';
  $('status').textContent=!local?'Session only':season<0?'Setup':seasonName();
  if(!restore){
    if(!rep||!route)route=++seq;
@@ -136,20 +178,62 @@ function sample(src,w,h,kind){
  let a=[],light=0,dark=0;
  for(let i=0;i<pix.length;i+=4){if(pix[i+3]<235)continue;let x=[pix[i],pix[i+1],pix[i+2]];a.push(x);if(Math.min(...x)>=245)light++;if(Math.max(...x)<=20)dark++}
  if(a.length<1440)return hold(kind,'Not enough fabric','Center an opaque patch with no transparent areas.');
- if(light/a.length>.25)return hold(kind,'Too much glare','Bright pixels hide the color. Move away from direct light or use a swatch.');
- if(dark/a.length>.25)return hold(kind,'Too dark to judge','Try brighter, even light or use a swatch for dark fabric.');
+ if(light/a.length>.25)return hold(kind,'Too much glare','Bright pixels hide the color. Move away from direct light or use a swatch.','glare');
+ if(dark/a.length>.25)return hold(kind,'Too dark to judge','Try brighter, even light or use a swatch for dark fabric.','dark');
  let med=[0,1,2].map(i=>a.map(x=>x[i]).sort((x,y)=>x-y)[Math.floor(a.length/2)]),middle=lab(med),odd=a.filter(x=>dist(lab(x),middle)>.075).length;
- if(odd/a.length>.18)return hold(kind,'Mixed colors','Center one solid area, away from folds or patterns.');
+ if(odd/a.length>.18)return hold(kind,'Mixed colors','Center one solid area, away from folds or patterns.','mixed');
  accept(hex(med),kind)
 }
-function hold(kind,headline,why){render('hold',title(kind+'  /  No recommendation',headline)+'<div class="notice">'+(prior?'First color kept. Rescan the second color.':'No color sampled.')+'</div><p>'+why+'</p><div class="push"></div>'+btn(kind==='Camera'?'start':'image',kind==='Camera'?'Start camera':'Open image','primary')+btn('manual','Temporary swatch'));fx('hold')}
-$('file').onchange=async e=>{
- let f=e.target.files[0];e.target.value='';if(!f)return;
+function hold(kind,headline,why,cue){render('hold',title(kind+'  /  No recommendation',headline)+'<div class="notice">'+(prior?'First color kept. Rescan the second color.':'No color sampled.')+'</div><p>'+why+'</p><div class="push"></div>'+btn(kind==='Camera'?'start':'image',kind==='Camera'?'Start camera':'Open image','primary')+btn('manual','Temporary swatch'));if(cue)voice(cue);else fx('hold')}
+function pickMessage(message){
+ if(state==='picker')$('pickNote').textContent=message
+}
+function openPicker(){
+ const info=prior?'First color kept. Use the same light for both images.':'Use an image with one solid color in the center.';
+ const prompt='If the file window does not open, choose a file below or use a temporary swatch.';
+ render('picker',title('Browser only','Open image')+'<p>'+info+'</p><div class="notice" role="status" id="pickNote">'+prompt+'</div><div id="fileSlot"><span aria-hidden="true">Choose file</span></div><small>PNG, JPEG or WebP · Up to 15 MB</small><p>Or drop an image here. Images stay on this device.</p><div class="push"></div>'+pair(btn('manual','Temporary swatch'),btn('dismiss','Cancel')),'nativeFile');
+ // Preserve transient user activation: no timers, promises or new windows before this call.
+ const input=$('file');
+ try{
+   if(typeof input.showPicker==='function')input.showPicker();
+   else input.click()
+ }catch{
+   pickMessage('File picker blocked. Open this page in a browser, drop an image here or use a swatch.')
+ }
+}
+function fileCancelled(){
+ pickMessage('No image selected. Choose a file again or use a temporary swatch.');
+ if(state==='picker')focusOp('nativeFile')
+}
+document.addEventListener('cancel',e=>{if(e.target===$('file'))fileCancelled()},true);
+document.addEventListener('change',e=>{
+ if(e.target!==$('file'))return;
+ const file=e.target.files?.[0];e.target.value='';
+ if(!file){fileCancelled();return}
+ if(['picker','home','hold','fail'].includes(state)&&!pendingBack)readImage(file)
+});
+ui.addEventListener('dragover',e=>{
+ if(state!=='picker')return;
+ e.preventDefault();ui.classList.add('dropReady')
+});
+ui.addEventListener('dragleave',()=>ui.classList.remove('dropReady'));
+ui.addEventListener('drop',e=>{
+ if(state!=='picker')return;
+ e.preventDefault();ui.classList.remove('dropReady');
+ const file=e.dataTransfer?.files?.[0];
+ if(file&&!pendingBack)readImage(file);else fileCancelled()
+});
+async function readImage(f){
  render('image',title('Image','Reading color')+'<div class="push"></div>'+btn('home','Cancel'));let ticket=epoch,bm;
  try{
- if(!/^image\/(png|jpeg|webp)$/.test(f.type)||f.size>15728640)throw Error();
- bm=await createImageBitmap(f);if(ticket===epoch)sample(bm,bm.width,bm.height,'Image')
- }catch{if(ticket===epoch)hold('Image','Image unavailable','Choose a PNG, JPEG or WebP file under 15 MB.')}finally{bm?.close()}
+ if(!/^image\/(png|jpeg|webp)$/.test(f.type)||!f.size||f.size>15728640)throw Error();
+ if(typeof createImageBitmap==='function'){bm=await createImageBitmap(f)}
+ else{
+   const url=URL.createObjectURL(f);
+   try{bm=new Image();bm.src=url;await bm.decode()}finally{URL.revokeObjectURL(url)}
+ }
+ if(ticket===epoch)sample(bm,bm.width,bm.height,'Image')
+ }catch{if(ticket===epoch)hold('Image','Image unavailable','Choose a valid PNG, JPEG or WebP image up to 15 MB.')}finally{bm?.close?.()}
 };
 function manual(page=0){lastOp=page;render('manual',title('Temporary manual mode  /  '+(page+1)+' of 4','Pick the nearest swatch')+'<small>Manual estimate only.</small><div class="grid">'+all.slice(page*8,page*8+8).map((t,i)=>btn('chip'+(page*8+i),'<i class="tiny" style="background:'+t.h+'"></i>'+t.name)).join('')+'</div><div class="push"></div>'+pair(btn('prev','Previous colors'),btn('next','More colors')))}
 const shifts=[[0,0,0],[18,0,-18],[-18,0,18],[25,25,25],[-25,-25,-25]];
@@ -177,9 +261,10 @@ function accept(h,src){
   body=heading(seasonName()+'  /  Two colors',conclusion)+'<p class="reason">'+reason+'</p><div class="chart">'+card(r,1)+card(x,2)+'</div>'+(uncertain?'<p class="focusHint">Rescan both in the same light.</p>':'');
  }else{
   const label=x.d<=.055?'Close to '+seasonName():x.d<=.115?'Near your palette':'Outside your palette';
-  body=heading(seasonName()+'  /  '+x.src,label)+'<div class="sample"><i style="background:'+h+'"></i><div><b>'+x.label+'</b></div></div><div class="resultline"><i class="smallchip" style="background:'+x.target+'"></i><b>'+(x.d<=.055?'Nearest shade · '+x.match:'Try '+x.match+' instead')+'</b></div>';
+  body=heading(seasonName()+'  /  '+x.src,label)+'<div class="sample"><i style="background:'+h+'"></i><div><b>'+x.label+'</b></div></div><div class="resultline"><i class="smallchip" style="background:'+x.target+'"></i><b>'+(x.d<=.115?'Nearest shade · '+x.match:'Try '+x.match+' instead')+'</b></div>';
  }
- render('result',body+'<div class="push"></div>'+btn(uncertain?'reset':'again',uncertain?'Retry both colors':'Compare another','primary')+pair(btn('details','Details'),btn('end','Finish')));fx(uncertain?'hold':'success')
+ render('result',body+'<div class="push"></div>'+btn(uncertain?'reset':'again',uncertain?'Retry both colors':'Compare another','primary')+pair(btn('details','Details'),btn('end','Finish')));
+ if(r)voice(comparisonCue(c,r,x));else fx('success')
 }
 function details(){
  let c=prior&&checkPair(prior.h,current.h,season);
@@ -192,9 +277,9 @@ function act(op){
  silence();
  if(op!=='sound'&&stack.has(route))stack.get(route).focus=op;
  if(op==='sound'){sound=!sound;$('sound').textContent=sound?'Sound on':'Muted';return}
- if(op==='image'){$('file').click();return}
+ if(op==='image'){openPicker();return}
  if(op==='scan'){if(state!=='live'||$('scan')?.disabled)return;let v=$('live');try{sample(v,v.videoWidth,v.videoHeight,'Camera')}catch{fail('No usable frame. Please try again.')}return}
- if(/^p[0-3]$/.test(op)){season=+op.slice(1);prior=current=null;discard();choose();try{localStorage.setItem(key,seasonName());local=true}catch{local=false}home();if(!local)fx('saveError');return}
+ if(/^p[0-3]$/.test(op)){season=+op.slice(1);prior=current=null;discard();choose();try{localStorage.setItem(key,seasonName());local=true}catch{local=false}home();if(!local)voice('saveError');return}
  if(op.startsWith('chip'))return accept(all[+op.slice(4)].h,'Manual');
  switch(op){
  case 'home':if(state==='ended'){discard();home()}else back();break;
@@ -210,21 +295,24 @@ function act(op){
  case 'reset':discard();prior=current=null;home();break;
  case 'access':access();break;
  case 'forget':forget();break;
- case 'delete':try{localStorage.removeItem(key);local=true;season=-1;prior=current=null;discard();choose()}catch{ui.querySelector('p').textContent='Could not delete your palette. Check storage permissions.';fx('saveError')}break;
+ case 'delete':try{localStorage.removeItem(key);local=true;season=-1;prior=current=null;discard();choose()}catch{ui.querySelector('p').textContent='Could not delete your palette. Check storage permissions.';voice('saveError')}break;
  }
 }
 document.addEventListener('click',e=>{let b=e.target.closest('button[data-op]');if(b&&!b.disabled)act(b.dataset.op)});
 document.addEventListener('keydown',e=>{
  if(e.metaKey||e.ctrlKey||e.altKey)return;
  if(['Backspace','Escape','BrowserBack','GoBack'].includes(e.key)){e.preventDefault();if(!e.repeat){silence();back()}return}
- if(e.key==='Enter'||e.key===' '){e.preventDefault();if(!e.repeat)document.activeElement?.closest('button')?.click();return}
+ if(e.key==='Enter'||e.key===' '){if(document.activeElement===$('file'))return;e.preventDefault();if(!e.repeat)document.activeElement?.closest('button')?.click();return}
  if(e.key.toLowerCase()==='m'){if(!e.repeat)act('sound');return}
  if(!e.key.startsWith('Arrow'))return;e.preventDefault();
- let arr=[...document.querySelectorAll('main button:not(:disabled)')].filter(b=>b.offsetWidth),idx=arr.indexOf(document.activeElement),inc=['ArrowUp','ArrowLeft'].includes(e.key)?-1:1;
+ let arr=[...document.querySelectorAll('main button:not(:disabled),main input[type=file]')].filter(b=>b.offsetWidth),idx=arr.indexOf(document.activeElement),inc=['ArrowUp','ArrowLeft'].includes(e.key)?-1:1;
  let next=arr[(idx+inc+arr.length)%arr.length];if(next)next.focus()
 });
 addEventListener('popstate',onHistory);
-function pause(){silence();if(['live','waiting','image'].includes(state)){release();restorePage({name:'live',prior,current,lastOp})}else release()}
+function pause(){silence();if(state==='picker')return;if(['live','waiting','image'].includes(state)){release();restorePage({name:'live',prior,current,lastOp})}else release()}
+addEventListener('blur',()=>{appActive=false;silence()});
+addEventListener('focus',()=>{appActive=true});
+addEventListener('pageshow',()=>{appActive=true});
 addEventListener('pagehide',pause);document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
 if(season<0)choose();else home()
 </script></body></html>
